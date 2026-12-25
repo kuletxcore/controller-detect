@@ -17,6 +17,14 @@
       14: 'touchpad DOWN edge', 15: 'touchpad UP edge' },
   };
   const halfOf = (id) => (/Controller-L\b/i.test(id) ? 'L' : /Controller-R\b/i.test(id) ? 'R' : /GT NX|Infinix/i.test(id) ? '?' : null);
+  // Joy-Con halves on Android Chrome (non-standard mapping). Physical control per button index,
+  // from the controller-detect labeling session. D-pad and SYNC do not report.
+  const JOYCON = {
+    L: { 4: 'LB', 5: 'rail nearer pin (SL)', 6: 'LT', 7: 'rail farther (SR)', 8: 'View (−)', 10: 'stick click (L3)' },
+    R: { 0: 'B', 1: 'A', 2: 'Y', 3: 'X', 4: 'rail nearer pin (SL)', 5: 'RB', 6: 'rail farther (SR)', 7: 'RT', 9: 'Menu (+)', 11: 'stick/touchpad click', 16: 'Screenshot' },
+  };
+  const joyconHalf = (id) => /Left Joy-Con|Product:\s*2006|\b2006\b/i.test(id) && !/Right Joy-Con/i.test(id) ? 'L'
+    : /Right Joy-Con|Product:\s*2007|\b2007\b/i.test(id) ? 'R' : null;
 
   // The site's auto Lite mode remembers a slow frame-rate check (kx_lite_auto = 'fps') per origin.
   // Recording plus logging can trip it, so drop that verdict here, before the site's head script
@@ -82,7 +90,9 @@
   const prev = new Map(); // gamepad index -> { buttons:[], axes:[] }
   const label = (gp) => {
     const h = halfOf(gp.id);
-    return h ? (h === '?' ? 'GTNX(unsuffixed)' : h) : `pad${gp.index}`;
+    if (h) return h === '?' ? 'GTNX(unsuffixed)' : h;
+    const jc = joyconHalf(gp.id);
+    return jc ? `JoyCon-${jc}` : `pad${gp.index}`;
   };
   window.addEventListener('gamepadconnected', (e) => e.gamepad && log(`CONNECTED #${e.gamepad.index} ${label(e.gamepad)} id="${e.gamepad.id}" buttons=${e.gamepad.buttons.length} axes=${e.gamepad.axes.length}`, 'conn'));
   window.addEventListener('gamepaddisconnected', (e) => { if (!e.gamepad) return; prev.delete(e.gamepad.index); log(`DISCONNECTED #${e.gamepad.index} ${label(e.gamepad)}`, 'conn'); });
@@ -96,7 +106,8 @@
       gp.buttons.forEach((b, i) => {
         const down = b.pressed || b.value > 0.5;
         if (down !== !!was.buttons[i]) {
-          const phys = h && GTNX[h] ? GTNX[h][i] : null;
+          const jc = joyconHalf(gp.id);
+          const phys = (h && GTNX[h] ? GTNX[h][i] : null) || (jc && JOYCON[jc] ? JOYCON[jc][i] : null);
           const val = b.value > 0 && b.value < 1 ? ` value=${b.value.toFixed(2)}` : '';
           log(`${label(gp)} btn ${i} [${STD[i] ?? '?'}]${phys ? ` = ${phys}` : ''} ${down ? 'DOWN' : 'up'}${val}`, down ? 'down' : 'up');
         }
