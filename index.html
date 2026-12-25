@@ -130,6 +130,18 @@
     </div>
   </section>
 
+  <section id="webhid">
+    <h2>WebHID probe (Joy-Con raw reports)</h2>
+    <p class="muted" style="margin:0">The Gamepad API hides the left Joy-Con D-pad, Capture and SYNC on Android Chrome. WebHID talks to the HID interface directly and can see those bits. Chrome 159 on Android exposes <code>navigator.hid</code>, but the OS HID path needs Android 17+. This probe shows whether your phone actually surfaces the Joy-Con.</p>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" id="hidRequest">Request Joy-Con</button>
+      <button id="hidOpen" disabled>Open & listen</button>
+      <button id="hidClose" disabled>Close</button>
+    </div>
+    <div id="hidStatus" class="muted" style="margin-top:8px">Checking…</div>
+    <pre id="hidLog" class="mono" style="margin-top:8px;max-height:200px;overflow:auto;background:#0d0f14;padding:8px;border-radius:6px;font-size:12px"></pre>
+  </section>
+
   <section>
     <h2>Connected gamepads</h2>
     <div id="pads"><p class="muted">Nothing yet. Press a button on the controller.</p></div>
@@ -472,6 +484,69 @@
       if (axes.length) extra.textContent += (extra.textContent ? ' · ' : '') + axes.map(([i, v]) => `axis ${i} = ${v.toFixed(2)} (analog! profile says none)`).join(', ');
     }
   }
+
+  // ---------- WebHID probe ----------
+  const hidStatus = document.getElementById('hidStatus');
+  const hidLog = document.getElementById('hidLog');
+  const hidRequest = document.getElementById('hidRequest');
+  const hidOpen = document.getElementById('hidOpen');
+  const hidClose = document.getElementById('hidClose');
+  let hidDevice = null;
+
+  const hidHas = () => 'hid' in navigator;
+  const hidLine = (s) => { hidLog.textContent += s + '\n'; hidLog.scrollTop = hidLog.scrollHeight; };
+
+  if (!hidHas()) {
+    hidStatus.textContent = 'navigator.hid is missing. Chrome on Android needs Chrome 159+ and a secure context; older Android builds return nothing.';
+    hidRequest.disabled = true;
+  } else {
+    hidStatus.textContent = 'navigator.hid is present. Click Request Joy-Con and pick the left half (057e:2006).';
+  }
+
+  hidRequest.addEventListener('click', async () => {
+    if (!hidHas()) return;
+    try {
+      const devices = await navigator.hid.requestDevice({
+        filters: [
+          { vendorId: 0x057e, productId: 0x2006 },
+          { vendorId: 0x057e, productId: 0x2007 },
+        ],
+      });
+      if (!devices.length) { hidLine('No device selected.'); return; }
+      hidDevice = devices[0];
+      hidLine(`Selected: ${hidDevice.productName} (vendor=${hidDevice.vendorId.toString(16)} product=${hidDevice.productId.toString(16)})`);
+      hidOpen.disabled = false;
+    } catch (e) {
+      hidLine('requestDevice failed: ' + e.message);
+    }
+  });
+
+  hidOpen.addEventListener('click', async () => {
+    if (!hidDevice) return;
+    try {
+      if (!hidDevice.opened) await hidDevice.open();
+      hidLine('Opened. Listening for input reports. Press the D-pad, Capture, or SYNC.');
+      hidOpen.disabled = true;
+      hidClose.disabled = false;
+      hidDevice.addEventListener('inputreport', (e) => {
+        const bytes = new Uint8Array(e.data.buffer);
+        const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
+        // Simple HID mode (report 0x3f) puts button bits in the first byte(s)
+        hidLine(`reportId=${e.reportId.toString(16)} bytes=${bytes.length} ${hex}`);
+      });
+    } catch (e) {
+      hidLine('open failed: ' + e.message);
+    }
+  });
+
+  hidClose.addEventListener('click', async () => {
+    if (hidDevice && hidDevice.opened) {
+      await hidDevice.close();
+      hidLine('Closed.');
+    }
+    hidOpen.disabled = false;
+    hidClose.disabled = true;
+  });
 
   // ---------- button labeling ----------
   const RAIL = 'Tap it quickly: one of the rail buttons may be Power, and holding it 3 s turns that half off.';
